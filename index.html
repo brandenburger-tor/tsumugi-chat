@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<script>const API='http://192.168.10.200:51100';</script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>春日部つむぎ チャット</title>
+<style>
+  :root { --pink:#ff7bac; --bg:#fff5f8; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif; background:var(--bg); color:#333; }
+  header { background:linear-gradient(90deg,#ff9bc4,#ffd1e3); color:#fff; padding:10px 16px; font-weight:700; text-shadow:0 1px 2px rgba(0,0,0,.25); display:flex; justify-content:space-between; align-items:center; }
+  #newchat { background:#fff; color:#d4548a; border:none; border-radius:8px; padding:6px 12px; font-weight:700; cursor:pointer; }
+  #wrap { display:flex; gap:12px; max-width:1000px; margin:0 auto; padding:12px; align-items:flex-start; }
+  #stage { flex:0 0 320px; position:sticky; top:8px; }
+  #portrait { width:100%; border-radius:16px; box-shadow:0 4px 18px rgba(255,123,172,.35); transition:filter .6s ease; transform-origin:50% 60%; }
+  /* pixiのcanvasがタッチを奪うとページごとスクロール不能になる(スマホ 12:40 実測)。
+     表示専用でタップ操作は無いので pointer-events を切り、縦スクロールを通す。 */
+  #l2d { pointer-events:none; touch-action:pan-y; }
+  /* 感情による表情(色味)とモーション */
+  #stage.joy      #portrait { filter:saturate(1.15) brightness(1.06); animation:bounce 1.2s ease infinite; }
+  #stage.sad      #portrait { filter:grayscale(.45) brightness(.92) hue-rotate(190deg) saturate(.8); animation:sway 4s ease-in-out infinite; }
+  #stage.angry    #portrait { filter:saturate(1.35) hue-rotate(-12deg) brightness(1.02); animation:shake .5s linear infinite; }
+  #stage.surprised #portrait { filter:contrast(1.12) brightness(1.08); animation:pop .5s ease; }
+  #moodfx { position:absolute; inset:0; pointer-events:none; border-radius:16px; opacity:0; transition:opacity .5s; }
+  #stage.joy #moodfx { opacity:1; background:radial-gradient(circle at 50% 20%, rgba(255,180,60,.18), transparent 60%); }
+  #stage.sad #moodfx { opacity:1; background:linear-gradient(180deg, transparent 60%, rgba(80,120,255,.15)); }
+  #stage.angry #moodfx { opacity:1; background:radial-gradient(circle at 50% 15%, rgba(255,60,60,.16), transparent 55%); }
+  @keyframes bounce { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-6px)} }
+  @keyframes sway   { 0%,100%{transform:rotate(-1deg)} 50%{transform:rotate(1.2deg)} }
+  @keyframes shake  { 0%,100%{transform:translateX(0)} 25%{transform:translateX(-3px)} 75%{transform:translateX(3px)} }
+  @keyframes pop    { 0%{transform:scale(1)} 40%{transform:scale(1.06)} 100%{transform:scale(1)} }
+  #bubble { margin-top:8px; background:#fff; border:2px solid var(--pink); border-radius:12px; padding:10px; min-height:40px; font-size:14px; }
+  #chat { flex:1; display:flex; flex-direction:column; min-height:80vh; }
+  #log { flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:8px; padding:4px; }
+  .msg { max-width:85%; padding:8px 12px; border-radius:12px; white-space:pre-wrap; font-size:15px; }
+  .user { align-self:flex-end; background:#cfe8ff; }
+  .asst { align-self:flex-start; background:#fff; border:1px solid #f3c3d8; }
+  #inputbar { display:flex; gap:8px; margin-top:10px; }
+  #inputbar input { flex:1; padding:12px; border:2px solid var(--pink); border-radius:10px; font-size:16px; }
+  #inputbar button { padding:12px 20px; border:none; border-radius:10px; background:var(--pink); color:#fff; font-size:16px; font-weight:700; cursor:pointer; }
+  #status { font-size:12px; color:#a66; margin-top:4px; }
+  footer { text-align:center; font-size:11px; color:#b78; padding:8px; }
+  /* ===== スマホ全画面(RyzaChat風 12:11 依頼・POCO F7 Pro=CSS約440x980基準) =====
+     Live2Dを画面いっぱいの背景にし、チャットは下半分に半透明オーバーレイで重ねる。
+     ページ自体はスクロールさせず(#logの中だけ流す)、入力欄は常に最下部。 */
+  @media (max-width:760px){
+    body { overflow:hidden; }
+    header { position:fixed; top:0; left:0; right:0; z-index:6; padding:6px 10px; font-size:14px; }
+    #newchat { padding:4px 8px; font-size:12px; }
+    #wrap { display:block; position:fixed; inset:0; max-width:none; margin:0; padding:0; }
+    #stage { position:absolute; inset:0; width:100%; max-width:none; flex:none; }
+    #portrait { border-radius:0; box-shadow:none; }
+    #bubble { display:none; } /* セリフはログの吹き出しに出るため重複表示しない */
+    #chat { position:absolute; left:0; right:0; bottom:0; height:56%; min-height:0;
+      background:linear-gradient(180deg, rgba(255,245,248,0), rgba(255,245,248,.78) 22%, rgba(255,245,248,.9));
+      backdrop-filter:blur(4px); padding:0 8px 6px; }
+    #log { padding:8px 2px; }
+    .asst { background:rgba(255,255,255,.82); }
+    .user { background:rgba(207,232,255,.9); }
+    #inputbar { margin-top:0; }
+    #inputbar input { padding:10px; font-size:16px; } /* <16pxだとiOSがズームするがPOCOはAndroid。16のまま安全側 */
+    #inputbar button { padding:10px 14px; }
+    #status { margin-top:2px; }
+    footer { display:none; }
+  }
+</style>
+</head>
+<body>
+<header><span>春日部つむぎ チャット <small style="font-weight:400">— ローカルAI + VOICEVOX</small></span>
+<button id="newchat">＋ 新しい会話</button></header>
+<div id="wrap">
+  <div id="stage">
+    <div style="position:relative">
+      <img id="portrait" src="/assets/portrait.png" alt="春日部つむぎ">
+      <canvas id="l2d" style="display:none;width:100%"></canvas>
+      <div id="moodfx"></div>
+    </div>
+    <div id="bubble">…</div>
+  </div>
+  <div id="chat">
+    <div id="log"></div>
+    <div id="inputbar">
+      <input id="text" placeholder="つむぎに話しかける…" autocomplete="off">
+      <button id="sing" title="つむぎに歌わせる">🎵歌う</button>
+      <button id="send">送信</button>
+    </div>
+    <div id="status">接続中…</div>
+  </div>
+</div>
+<footer>音声: VOICEVOX「春日部つむぎ」 / 画像: 春日部つむぎ公式素材 (KASUKABE project) — 脳はこのPCのローカルLLM</footer>
+<script>
+const log = document.getElementById('log'), bubble = document.getElementById('bubble');
+const input = document.getElementById('text'), status = document.getElementById('status');
+const stage = document.getElementById('stage');
+let audioReady = false;
+let currentAudio = null;
+let mouthLevel = 0;
+
+// ---------- Live2D(モデルがある時だけ有効化。無い従来portraitはそのまま) ----------
+// 口パクはサーバーのphoneme時間系列で駆動する(WebAudio解析は再生が二重経路になりエコーの実測 11:4x、撤回)
+const Live2DApp = {
+  model: null, mouthIndex: -1, timeline: null, audioStart: 0,
+  loadMouth(audioId) {
+    fetch(API+API+'/api/mouth/' + audioId).then(r => r.json())
+      .then(j => {
+        Live2DApp.timeline = j.mouth || [];
+        // 再生開始より到着が遅い場合、ここで audioStart を上書きすると位相が戻る。
+        // 再生中の場合は playing イベント側(audioStart未設定時のみ設定)に任せる。
+        if (!Live2DApp._started) Live2DApp.audioStart = performance.now();
+        status.textContent = (status.textContent || '') + ' [mouth ' + Live2DApp.timeline.length + ']';
+      })
+      .catch(() => { Live2DApp.timeline = null; });
+  },
+  mouthAt() {
+    if (!this.timeline) return 0;
+    const t = (performance.now() - this.audioStart) / 1000;
+    if (t < 0) return 0;
+    for (const p of this.timeline) {
+      if (t >= p.t && t < p.t + p.d) return p.o;
+      if (p.t > t) break;
+    }
+    return 0; // 系列の終端以降は無音
+  },
+};
+window.Live2DApp = Live2DApp;
+
+function loadScript(src) {
+  return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('load ' + src)); document.head.appendChild(s); });
+}
+
+async function initLive2D() {
+  const m = await fetch(API+'/api/live2d/manifest').then(r => r.json()).catch(() => ({}));
+  if (!m.model3) return; // モデル未配置 → 従来通り静止画
+  // モデルが存在する事が分かった時点で即静止画を消す(読み込み中の1〜2秒、旧画像が重なって見えた 11:47 実測)
+  document.getElementById('portrait').style.display = 'none';
+  await loadScript(API+'/live2d-lib/live2dcubismcore.min.js');
+  await loadScript(API+'/live2d-lib/pixi.min.js');
+  await loadScript(API+'/live2d-lib/pixi-live2d-display.cubism4.min.js');
+  const canvas = document.getElementById('l2d');
+  const mobile = window.matchMedia('(max-width:760px)').matches; // 12:11 仕様: スマホは全画面(RyzaChat風)
+  let w, h;
+  if (mobile) {
+    w = window.innerWidth; h = window.innerHeight; // #stage = 画面全体。下半分は半透明オーバーレイで重なる
+  } else {
+    w = canvas.parentElement.clientWidth || 320;
+    h = Math.round(w * 1.62); // 立ち絵と同じ体感サイズ(12:0x 実測: 1.25だと小さすぎ)
+  }
+  canvas.style.width = w + 'px'; canvas.style.height = h + 'px';
+  canvas.style.pointerEvents = 'none'; // 表示専用。タッチを奪ってページがスクロールできない(スマホ 12:40 実測)
+  canvas.style.touchAction = 'pan-y';
+  const app = new PIXI.Application({ view: canvas, backgroundAlpha: 0, autoDensity: true, width: w, height: h });
+  const model = await PIXI.live2d.Live2DModel.from(API + m.model3 + '?v=' + Date.now());
+  // fitTo は同梱バンドル(0.4.0)に存在しない場合を実測で確認(11:2x ソース検索)。
+  // 手計算の旧版は縮尺の二重適用で破綻したので、二重適用しない形(internalModel.width)で代替する。
+  if (mobile) {
+    // 全画面バストアップ(12:2x POCO実測: 全身フィットだと小さすぎ)。
+    // 頭をヘッダー直下に置き、全身フィットの約1.8倍に拡大 → 頭~腰が上の4〜5割を埋める。
+    const iw = model.internalModel.width || model.width;
+    const ih = model.internalModel.height || model.height;
+    const top = 46;
+    const s = ((app.renderer.height - top) / ih) * 1.8;
+    model.scale.set(s);
+    model.x = (app.renderer.width - iw * s) / 2;
+    model.y = top - ih * s * 0.02; // モデル内蔵の頭上の余白だけ詰める
+  } else if (typeof model.fitTo === 'function') {
+    model.fitTo({ x: 0, y: 0, width: app.renderer.width, height: app.renderer.height }, { alignment: 0.5 });
+  } else {
+    const iw = model.internalModel.width || model.width;
+    const ih = model.internalModel.height || model.height;
+    const s = Math.min(app.renderer.width / iw, app.renderer.height / ih);
+    model.scale.set(s);
+    model.x = (app.renderer.width - iw * s) / 2;
+    model.y = app.renderer.height - ih * s;
+  }
+  app.stage.addChild(model);
+  Live2DApp.model = model;
+  // 口パラメータの実IDを探す。実測(11:47 params#0)で分かった: pixi-live2d-display の coreModel は
+  // ラッパーで、生のCoreへは coreModel._model.parameters(.ids/.values/.maximumValues)でアクセスする。
+  const cm = model.internalModel.coreModel;
+  const params = (cm._model && cm._model.parameters) || cm.parameters || {};
+  const ids = params.ids || [];
+  Live2DApp.mouthIndex = ids.findIndex((id) => /MOUTH_?OPEN/i.test(id));
+  if (Live2DApp.mouthIndex < 0) Live2DApp.mouthIndex = ids.findIndex((id) => /MOUTH/i.test(id));
+  const eyeIndexes = ids
+    .map((id, i) => ({ id, i }))
+    .filter((x) => /EYE_[LR]_OPEN/i.test(x.id))
+    .map((x) => x.i);
+  // 目視デバッグ(コンソールを開けない環境なので status 行にLive2Dの状態を出す)
+  status.textContent = '[L2D ok mouth#' + Live2DApp.mouthIndex + ' params#' + ids.length + ' exps' +
+    ((model.internalModel.settings && model.internalModel.settings.expressions || []).length) + ']';
+  const eyeIndexes2 = eyeIndexes; // (単一宣言に統一。11:54 実測: 重複宣言で構文エラーになっていた)
+
+  // 口パクの穴(11:11 実測): ticker末尾での parameter 書き込みは、ライブラリの
+  // motionManager→coreModel.update が毎フレーム参数を再設定するため必ず消える。
+  // 正 = coreModel.update の「直前」に書く。update そのものをラップして差し込む。
+  const origCoreUpdate = cm.update.bind(cm);
+  let nextBlinkAt = 0, blinkUntil = 0;
+  cm.update = function () {
+    // 口は音声そのものではなくphoneme系列から(再生開始からの経過時刻で引く)
+    const target = Live2DApp.mouthAt();
+    mouthLevel = target > 0 ? Math.max(target, mouthLevel) : Math.max(0, mouthLevel * 0.7 - 0.02);
+    if (Live2DApp.mouthIndex >= 0 && params.values) {
+      const max = (params.maximumValues && params.maximumValues[Live2DApp.mouthIndex]) || (params.maxValues && params.maxValues[Live2DApp.mouthIndex]) || 1;
+      params.values[Live2DApp.mouthIndex] = mouthLevel * max;
+    }
+    // まばたき(model3.json の EyeBlink グループが空なので自作。2.5〜6秒間隔・約130ms閉眼)
+    const now = performance.now();
+    if (now > nextBlinkAt) { nextBlinkAt = now + 2500 + Math.random() * 3500; blinkUntil = now + 130; }
+    if (eyeIndexes2.length && params.values) {
+      const blink = now < blinkUntil ? 0 : 1;
+      for (const ei of eyeIndexes2) {
+        const d = (params.defaultValues && params.defaultValues[ei] != null) ? params.defaultValues[ei] : 1;
+        params.values[ei] = d * blink;
+      }
+    }
+    origCoreUpdate();
+  };
+  canvas.style.display = 'block';
+  document.getElementById('portrait').style.display = 'none';
+  Live2DApp.active = true; // 感情CSS(moodfx/grayscale)はLive2Dには掛けない
+  document.getElementById('moodfx').style.display = 'none';
+}
+initLive2D().catch(e => console.warn('live2d off:', e.message));
+
+function setMood(m) {
+  stage.className = ['joy','sad','angry','surprised'].includes(m) ? m : '';
+  // Live2D表示中はCSS演出の代わりにモデル同梱の表情(exp3)を切り替える。
+  // バンドル実測(12:0x): expression(name) は definitions の Name 完全一致で検索、結果は非同期boolean。
+  // 成否を status に残す(「変わらない」の切り分けため)。
+  if (window.Live2DApp && Live2DApp.active && Live2DApp.model) {
+    const map = { joy: 'kiraran', sad: 'uruuru', surprised: 'gaan', angry: 'tere' };
+    const name = map[m];
+    if (name) {
+      try {
+        Promise.resolve(Live2DApp.model.expression(name)).then((ok) => {
+          status.textContent = (status.textContent || '') + ' [exp ' + name + '->' + ok + ']';
+        }).catch((e) => { status.textContent = (status.textContent || '') + ' [exp ERR ' + e.message + ']'; });
+      } catch (e) { status.textContent = (status.textContent || '') + ' [exp THROW ' + e.message + ']'; }
+    }
+  }
+}
+function addMsg(cls, text, emotion) {
+  const d = document.createElement('div');
+  d.className = 'msg ' + cls; d.textContent = text;
+  log.appendChild(d); log.scrollTop = log.scrollHeight;
+  if (cls === 'asst') { bubble.textContent = text; setMood(emotion); }
+  return d;
+}
+function playAudio(id) {
+  if (!audioReady || !id) return;
+  const a = new Audio(API+'/api/audio/' + id);
+  a.addEventListener('playing', () => {
+    if (!Live2DApp._started) { Live2DApp._started = true; Live2DApp.audioStart = performance.now() - (a.currentTime * 1000); }
+  });
+  a.addEventListener('ended', () => { mouthLevel = 0; Live2DApp.timeline = null; Live2DApp._started = false; });
+  a.play().catch(()=>{});
+}
+
+document.getElementById('send').addEventListener('click', send);
+document.getElementById('sing').addEventListener('click', async () => {
+  audioReady = true;
+  status.textContent = 'つむぎが歌の準備中…';
+  try {
+    const r = await fetch(API+'/api/sing', { method: 'POST' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    status.textContent = '';
+  } catch (e) { status.textContent = '歌唱失敗: ' + e.message; }
+});
+document.getElementById('newchat').addEventListener('click', async () => {
+  if (!confirm('会話をリセットします。よろしいですか?')) return;
+  await fetch(API+'/api/new', { method:'POST' }).catch(()=>{});
+});
+input.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
+document.body.addEventListener('pointerdown', () => { audioReady = true; }, { once: true });
+
+async function send() {
+  const text = input.value.trim(); if (!text) return;
+  input.value = ''; status.textContent = 'つむぎが考えている…';
+  try {
+    const r = await fetch(API+'/api/chat', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({text}) });
+    if (!r.ok) throw new Error('HTTP '+r.status);
+    status.textContent = '';
+  } catch (e) { status.textContent = '送信失敗: ' + e.message; }
+}
+
+function connect() {
+  const es = new EventSource(API+'/api/stream');
+  es.onmessage = ev => {
+    let m; try { m = JSON.parse(ev.data); } catch { return; }
+    if (typeof m !== 'object' || !m.type) return;
+    if (m.type === 'clear') { log.innerHTML=''; bubble.textContent='…'; setMood(''); return; }
+    addMsg(m.type === 'user' ? 'user' : 'asst', m.text, m.emotion);
+    if (m.audioId) playAudio(m.audioId);
+  };
+  es.onopen = () => status.textContent = '';
+  es.onerror = () => { status.textContent = '再接続中…'; };
+}
+
+(async () => {
+  const h = await fetch(API+'/api/history').then(r=>r.json()).catch(()=>[]);
+  for (const m of h) addMsg(m.role === 'user' ? 'user' : 'asst', m.text, m.emotion);
+  connect();
+})();
+</script>
+</body>
+</html>
