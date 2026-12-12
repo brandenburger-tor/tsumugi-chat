@@ -284,15 +284,28 @@ async function send() {
   } catch (e) { status.textContent = '送信失敗: ' + e.message; }
 }
 
+function handleMessage(m) {
+  if (typeof m !== 'object' || !m.type) return;
+  if (m.type === 'clear') { log.innerHTML=''; bubble.textContent='…'; setMood(''); return; }
+  addMsg(m.type === 'user' ? 'user' : 'asst', m.text, m.emotion);
+  if (m.audioId) playAudio(m.audioId);
+}
+
 function connect() {
+  // Pages(相対APIで無い)構成では CloudflareトンネルがSSEをバッファして流さない実測(12:13 0:38)。
+  // window.API が定義されているビルドだけ /api/events ポーリングで受ける。
+  if (window.API) {
+    let last = 0;
+    setInterval(async () => {
+      try {
+        const items = await fetch(window.API + '/api/events?since=' + last).then(r => r.json());
+        for (const m of items) { last = m.id; handleMessage(m); }
+      } catch (e) { /* サーバー停止中は次回に再試行 */ }
+    }, 1500);
+    return;
+  }
   const es = new EventSource(API+'/api/stream');
-  es.onmessage = ev => {
-    let m; try { m = JSON.parse(ev.data); } catch { return; }
-    if (typeof m !== 'object' || !m.type) return;
-    if (m.type === 'clear') { log.innerHTML=''; bubble.textContent='…'; setMood(''); return; }
-    addMsg(m.type === 'user' ? 'user' : 'asst', m.text, m.emotion);
-    if (m.audioId) playAudio(m.audioId);
-  };
+  es.onmessage = ev => { let m; try { m = JSON.parse(ev.data); } catch { return; } handleMessage(m); };
   es.onopen = () => status.textContent = '';
   es.onerror = () => { status.textContent = '再接続中…'; };
 }
