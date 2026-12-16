@@ -99,7 +99,6 @@ const log = document.getElementById('log'), bubble = document.getElementById('bu
 const input = document.getElementById('text'), status = document.getElementById('status');
 const stage = document.getElementById('stage');
 let audioReady = false;
-let currentAudio = null;
 let mouthLevel = 0;
 
 // ---------- Live2D(モデルがある時だけ有効化。無い従来portraitはそのまま) ----------
@@ -302,7 +301,11 @@ function connect() {
   // window.API が定義されているビルドだけ /api/events ポーリングで受ける。
   if (API_BASE) {
     let last = 0;
+    // 進行中フラグ: 通信が遅い時に fetch が重なって順序が崩れるのを防ぐ(2026-12-16 点検)
+    let busy = false;
     setInterval(async () => {
+      if (busy) return;
+      busy = true;
       try {
         const r = await fetch(apiUrl('/api/events?since=' + last));
         if (!r.ok) throw new Error('http ' + r.status);
@@ -310,7 +313,11 @@ function connect() {
         // ポーリングが通った時点で接続完了にする(SSE 側の onopen はこの構成では発火しない: 2026-12-16 実測)
         if (status.textContent === '接続中…') status.textContent = '';
         for (const m of items) { last = m.id; handleMessage(m); }
-      } catch (e) { status.textContent = '再接続中……' + e.message; }
+      } catch (e) {
+        // 画面には理由を出さない(公開面。切り分けの理由は console 側に残す: 2026-12-16 点検)
+        if (status.textContent === '接続中…') status.textContent = '再接続中…';
+        console.warn('events poll failed:', e.message);
+      } finally { busy = false; }
     }, 1500);
     return;
   }
