@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<script>window.API='https://saints-boots-however-functioning.trycloudflare.com';const API=window.API;</script>
+<script>window.API='https://saints-boots-however-functioning.trycloudflare.com';</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>春日部つむぎ チャット</title>
@@ -90,6 +90,11 @@
 </div>
 <footer>音声: VOICEVOX「春日部つむぎ」 / 画像: 春日部つむぎ公式素材 (KASUKABE project) — 脳はこのPCのローカルLLM</footer>
 <script>
+// [2026-12-16 実測] Pages に index.html だけを置くと /assets・/live2d-lib・/api は Pages 側で 404 になる
+// (Pages の資産は 0 本、tunnel 側にだけ在る)。window.API が入った build では**資産とAPIを同じ base に揃える**。
+const API_BASE = (typeof window.API === 'string' && window.API) ? window.API.replace(/\/+$/, '') : '';
+function apiUrl(p) { return API_BASE + (p.charAt(0) === '/' ? p : '/' + p); }
+document.getElementById('portrait').src = apiUrl('/assets/portrait.png');
 const log = document.getElementById('log'), bubble = document.getElementById('bubble');
 const input = document.getElementById('text'), status = document.getElementById('status');
 const stage = document.getElementById('stage');
@@ -102,7 +107,7 @@ let mouthLevel = 0;
 const Live2DApp = {
   model: null, mouthIndex: -1, timeline: null, audioStart: 0,
   loadMouth(audioId) {
-    fetch('/api/mouth/' + audioId).then(r => r.json())
+    fetch(apiUrl('/api/mouth/' + encodeURIComponent(audioId))).then(r => r.json())
       .then(j => {
         Live2DApp.timeline = j.mouth || [];
         // 再生開始より到着が遅い場合、ここで audioStart を上書きすると位相が戻る。
@@ -130,13 +135,13 @@ function loadScript(src) {
 }
 
 async function initLive2D() {
-  const m = await fetch('/api/live2d/manifest').then(r => r.json()).catch(() => ({}));
+  const m = await fetch(apiUrl('/api/live2d/manifest')).then(r => r.json()).catch(() => ({}));
   if (!m.model3) return; // モデル未配置 → 従来通り静止画
   // モデルが存在する事が分かった時点で即静止画を消す(読み込み中の1〜2秒、旧画像が重なって見えた 11:47 実測)
   document.getElementById('portrait').style.display = 'none';
-  await loadScript('/live2d-lib/live2dcubismcore.min.js');
-  await loadScript('/live2d-lib/pixi.min.js');
-  await loadScript('/live2d-lib/pixi-live2d-display.cubism4.min.js');
+  await loadScript(apiUrl('/live2d-lib/live2dcubismcore.min.js'));
+  await loadScript(apiUrl('/live2d-lib/pixi.min.js'));
+  await loadScript(apiUrl('/live2d-lib/pixi-live2d-display.cubism4.min.js'));
   const canvas = document.getElementById('l2d');
   const mobile = window.matchMedia('(max-width:760px)').matches; // 12:11 仕様: スマホは全画面(RyzaChat風)
   let w, h;
@@ -150,7 +155,8 @@ async function initLive2D() {
   canvas.style.pointerEvents = 'none'; // 表示専用。タッチを奪ってページがスクロールできない(スマホ 12:40 実測)
   canvas.style.touchAction = 'pan-y';
   const app = new PIXI.Application({ view: canvas, backgroundAlpha: 0, autoDensity: true, width: w, height: h });
-  const model = await PIXI.live2d.Live2DModel.from(m.model3 + '?v=' + Date.now());
+  const modelUrl = /^https?:\/\//i.test(m.model3) ? m.model3 : apiUrl(m.model3);
+  const model = await PIXI.live2d.Live2DModel.from(modelUrl + '?v=' + Date.now());
   // fitTo は同梱バンドル(0.4.0)に存在しない場合を実測で確認(11:2x ソース検索)。
   // 手計算の旧版は縮尺の二重適用で破綻したので、二重適用しない形(internalModel.width)で代替する。
   if (mobile) {
@@ -249,7 +255,7 @@ function addMsg(cls, text, emotion) {
 }
 function playAudio(id) {
   if (!audioReady || !id) return;
-  const a = new Audio('/api/audio/' + id);
+  const a = new Audio(apiUrl('/api/audio/' + encodeURIComponent(id)));
   a.addEventListener('playing', () => {
     if (!Live2DApp._started) { Live2DApp._started = true; Live2DApp.audioStart = performance.now() - (a.currentTime * 1000); }
   });
@@ -262,14 +268,14 @@ document.getElementById('sing').addEventListener('click', async () => {
   audioReady = true;
   status.textContent = 'つむぎが歌の準備中…';
   try {
-    const r = await fetch('/api/sing', { method: 'POST' });
+    const r = await fetch(apiUrl('/api/sing'), { method: 'POST' });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     status.textContent = '';
   } catch (e) { status.textContent = '歌唱失敗: ' + e.message; }
 });
 document.getElementById('newchat').addEventListener('click', async () => {
   if (!confirm('会話をリセットします。よろしいですか?')) return;
-  await fetch('/api/new', { method:'POST' }).catch(()=>{});
+  await fetch(apiUrl('/api/new'), { method:'POST' }).catch(()=>{});
 });
 input.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
 document.body.addEventListener('pointerdown', () => { audioReady = true; }, { once: true });
@@ -278,7 +284,7 @@ async function send() {
   const text = input.value.trim(); if (!text) return;
   input.value = ''; status.textContent = 'つむぎが考えている…';
   try {
-    const r = await fetch('/api/chat', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({text}) });
+    const r = await fetch(apiUrl('/api/chat'), { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({text}) });
     if (!r.ok) throw new Error('HTTP '+r.status);
     status.textContent = '';
   } catch (e) { status.textContent = '送信失敗: ' + e.message; }
@@ -294,11 +300,11 @@ function handleMessage(m) {
 function connect() {
   // Pages(相対APIで無い)構成では CloudflareトンネルがSSEをバッファして流さない実測(12:13 0:38)。
   // window.API が定義されているビルドだけ /api/events ポーリングで受ける。
-  if (window.API) {
+  if (API_BASE) {
     let last = 0;
     setInterval(async () => {
       try {
-        const r = await fetch(window.API + '/api/events?since=' + last);
+        const r = await fetch(apiUrl('/api/events?since=' + last));
         if (!r.ok) throw new Error('http ' + r.status);
         const items = await r.json();
         // ポーリングが通った時点で接続完了にする(SSE 側の onopen はこの構成では発火しない: 2026-12-16 実測)
@@ -308,15 +314,14 @@ function connect() {
     }, 1500);
     return;
   }
-  const es = new EventSource('/api/stream');
+  const es = new EventSource(apiUrl('/api/stream'));
   es.onmessage = ev => { let m; try { m = JSON.parse(ev.data); } catch { return; } handleMessage(m); };
   es.onopen = () => status.textContent = '';
   es.onerror = () => { status.textContent = '再接続中…'; };
 }
 
 (async () => {
-  const base = window.API || '';
-  const h = await fetch(base + '/api/history').then(r=>r.json()).catch(()=>[]);
+  const h = await fetch(apiUrl('/api/history')).then(r=>r.json()).catch(()=>[]);
   for (const m of h) addMsg(m.role === 'user' ? 'user' : 'asst', m.text, m.emotion);
   connect();
 })();
